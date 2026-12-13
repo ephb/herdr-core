@@ -811,8 +811,12 @@ impl Terminal {
             }
         }
         if self.alt_screen() {
-            // The primary screen's pen, margins and charsets must not leak into this one.
-            out.extend(b"\x1b[?1049h\x1b[!p");
+            // `?1049h` saves the primary cursor for the program's `?1049l`. The pen,
+            // protection, charsets and origin mode it carries over must not leak
+            // into this screen (margins are shared and replayed below). They are
+            // reset one by one: a soft reset (DECSTR) here clears that saved cursor
+            // in conhost and WezTerm, and WezTerm's also returns to the primary screen.
+            out.extend(b"\x1b[?1049h\x1b[0m\x1b[0\"q\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b}\x1b[?6l");
             if reflow {
                 out.extend(b"\x1b[?7h");
             }

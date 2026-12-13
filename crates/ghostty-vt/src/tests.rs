@@ -166,6 +166,45 @@ fn the_primary_screens_pen_margins_and_charset_stay_out_of_the_alternate_replay(
 }
 
 #[test]
+fn leaving_the_alternate_screen_after_a_paint_restores_the_primary_on_any_soft_reset() {
+    // WezTerm's DECSTR clears both screens' saved cursors and leaves the primary
+    // screen active; conhost before 1.25 also clears both saved cursors.
+    let wezterm = |paint: &[u8]| {
+        let mut out = Vec::new();
+        let mut rest = paint;
+        while let Some(at) = rest.windows(4).position(|w| w == b"\x1b[!p") {
+            out.extend(&rest[..at]);
+            out.extend(b"\x1b[?47h\x1b[!p\x1b[?47l\x1b[!p");
+            rest = &rest[at + 4..];
+        }
+        out.extend(rest);
+        out
+    };
+    // The program leaves the primary screen's state behind by hand or with DECSTR.
+    for (reflow, left) in [(false, &b"\x1b[0m\x1b(B\x1b[?6l"[..]), (true, b"\x1b[!p")] {
+        let mut source = Terminal::new(30, 6, 1 << 20);
+        // Red pen, DEC line drawing and origin mode on the primary screen.
+        source.write(b"one\r\ntwo\r\n\x1b[2;5r\x1b[?6h\x1b[2;3H\x1b[31m\x1b(0q\x1b[?1049h");
+        source.write(left);
+        source.write(b"\x1b[Hqwerty\r\na\r\nb\r\nc\r\nd\r\ne");
+        let paint = source.paint_with_reflow(0, reflow);
+        for viewer_kind in ["ghostty", "wezterm"] {
+            let mut viewer = Terminal::new(30, 6, 1 << 20);
+            viewer.write(&if viewer_kind == "wezterm" { wezterm(&paint) } else { paint.clone() });
+            assert!(viewer.alt_screen(), "{viewer_kind}, reflow {reflow}");
+            assert_eq!(viewer.screen_rows(), source.screen_rows(), "{viewer_kind}, reflow {reflow}");
+            let mut source = Terminal::restore(&source.snapshot().unwrap(), 1 << 20).unwrap();
+            for t in [&mut source, &mut viewer] {
+                t.write(b"\x1b[?1049lq\r\nafter");
+            }
+            assert_eq!(viewer.screen_rows(), source.screen_rows(), "{viewer_kind}, reflow {reflow}");
+            let vt = |t: &Terminal| t.format(ffi::FORMAT_VT, None, false);
+            assert_eq!(vt(&viewer), vt(&source), "{viewer_kind}, reflow {reflow}");
+        }
+    }
+}
+
+#[test]
 fn repaint_uses_the_active_screen_not_stale_alternate_screen_modes() {
     let mut t = Terminal::new(30, 4, 1 << 20);
     t.write(b"main\r\n\x1b[?47h\x1b[?1049hALT\x1b[?1049lDONE");
